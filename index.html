@@ -566,12 +566,25 @@ const vhash=(rows,props,th)=>hash32(JSON.stringify([rows,cleanP(rows,props),th|0
 function migrate(){if(localStorage.cl_levels==null&&localStorage.cl_draft){try{const d=JSON.parse(localStorage.cl_draft);if(d.rows)LS.set(LK(),[{id:uid(),name:'My level',rows:d.rows,props:d.props||{},th:d.th||0,pubId:d.pubId,vh:null,meta:{},t:Date.now()}])}catch{}}}
 function newE(d){const rows=d?d.rows.map(r=>[...r]):[...Array(10).fill(0).map(()=>[...dots(40)]),[...'#'.repeat(40)],[...'#'.repeat(40)]];if(!d){rows[9][2]='S';rows[9][37]='G'}return{lid:d?.id||uid(),name:d?.name||'Untitled level',rows,th:d?.th||0,pubId:d?.pubId,mainId:d?.mainId,mainHint:d?.mainHint,vh:d?.vh??null,meta:d?.meta||{},props:d?.props||{},sel:null,cx:0,cy:0,z:1.5,tool:'#',last:'#',hand:0,grid:true,er:0,undo:[],redo:[],ptr:new Map()}}
 function newLevelNow(){if(E)saveDraft(1);E=newE();saveDraft(1);mode='edit';show('edit');closeModal();fit();markPal();renderProps();if(!localStorage.cl_tip)showTip()}
-function openMine(auto){if(!auth())return authModal(()=>openMine(auto));migrate();mode='home';show('mine');accUI();const a=lvls().sort((p,q)=>q.t-p.t),box=$('#ml');if(!a.length&&auto)return newLevelNow();box.innerHTML=a.length?'':'<p class=sub>No levels yet. Tap NEW LEVEL.</p>';
+function openMine(auto,ns){if(!auth())return authModal(()=>openMine(auto));migrate();mode='home';show('mine');accUI();if(!ns)syncCloud().then(c=>{if(c&&$('#mine').classList.contains('on')){openMine(0,1);toast('Synced with your cloud levels')}});const a=lvls().sort((p,q)=>q.t-p.t),box=$('#ml');if(!a.length&&auto)return newLevelNow();box.innerHTML=a.length?'':'<p class=sub>No levels yet. Tap NEW LEVEL.</p>';
  a.forEach(l=>{const d=document.createElement('div'),ver=l.vh&&l.vh==vhash(l.rows,l.props,l.th);d.className='cd'+(ver?' ok':'');d.innerHTML=`<b>${esc(l.name)}</b><small>${l.rows[0].length}x${l.rows.length} &middot; ${TN[l.th]} &middot; ${l.pubId?'Published':'Not published'} &middot; ${ver?'&#10003; Verified':'Not verified'}</small><div class=row></div>`;
   const r=d.querySelector('.row'),btn=(t,f,c)=>{const b=document.createElement('button');b.className='b '+(c??'g');b.textContent=t;b.onclick=f;r.append(b)};
   btn('EDIT',()=>openEdit(0,l.id),'');btn('COPY',()=>{const b=lvls();b.push({...l,id:uid(),name:l.name+' copy',pubId:undefined,vh:null,meta:{},t:Date.now()});LS.set(LK(),b);openMine()});
-  if(l.pubId)btn('UNPUBLISH',()=>unpub(l.pubId).then(()=>openMine()));btn('DELETE',()=>{if(!confirm('Delete "'+l.name+'" from this device? A published copy stays online.'))return;LS.set(LK(),lvls().filter(x=>x.id!=l.id));if(E&&E.lid==l.id)E=null;openMine()});box.append(d)})}
+  if(l.pubId)btn('UNPUBLISH',()=>unpub(l.pubId).then(()=>openMine()));btn('DELETE',()=>{if(!confirm('Delete "'+l.name+'" from this device and your cloud? A published copy stays online.'))return;if(auth())api('/cloud/'+l.id,{method:'DELETE',quiet:1}).catch(()=>0);LS.set(LK(),lvls().filter(x=>x.id!=l.id));if(E&&E.lid==l.id)E=null;openMine()});box.append(d)})}
 function openEdit(back,id){mode='edit';show('edit');if(!back||!E||(id&&E.lid!=id)){E=newE(lvls().find(l=>l.id==id));fit()}markPal();renderProps();if(!localStorage.cl_tip)showTip()}
+const hv=l=>hash32(JSON.stringify([l.name,l.rows,l.props,l.th,l.pubId||0])),cloudData=l=>({id:l.id,name:l.name,rows:l.rows,props:l.props,th:l.th,pubId:l.pubId,vh:l.vh,meta:l.meta,t:l.t});let syncing=0,cT;
+function cloudSoon(){clearTimeout(cT);if(auth())cT=setTimeout(()=>syncCloud(),5000)}
+/* cloud sync: merges by level id. A device's own levels are never overwritten: a cloud change only replaces a local level that you have not edited since the last sync; if both changed, the cloud version arrives as a separate copy. */
+async function syncCloud(){if(!auth()||syncing)return false;syncing=1;let ch=false;try{migrate();const j=await api('/cloud',{quiet:1}),L=lvls(),h0=new Map(L.map(x=>[x.id,hv(x)])),cl=new Set(j.levels.map(c=>c.id));
+ for(const c of j.levels){const d=c.data,hc=hv(d),l=L.find(x=>x.id==c.id);
+  if(!l){L.push({...d,sh:hc});ch=true}
+  else if(E&&E.lid==l.id){}
+  else if(hv(l)==hc)l.sh=hc;
+  else if(l.sh&&hv(l)==l.sh){Object.assign(l,d,{sh:hc});ch=true}
+  else if(l.sh!=hc){L.push({...d,id:uid(),name:d.name+' (cloud copy)',pubId:undefined,vh:null,sh:null,t:Date.now()});ch=true}}
+ for(const l of L)if(!cl.has(l.id)||l.sh!=hv(l)){try{await api('/cloud/'+l.id,{method:'PUT',body:cloudData(l),quiet:1});l.sh=hv(l)}catch{}}
+ const cur=lvls();for(const l of L){const k=cur.find(x=>x.id==l.id);if(!k)cur.push(l);else if(hv(k)==h0.get(l.id))Object.assign(k,l);else k.sh=l.sh}
+ LS.set(LK(),cur)}catch{}syncing=0;return ch}
 function leaveEdit(){if(E)saveDraft(1);closeModal();openMine()}
 const newLevel=newLevelNow;
 function showTip(){const t=$('#tip');t.innerHTML='<b>Quick start</b><br>Pick a block on the left, then click or drag on the canvas to place it.<br><b>Stacking:</b> a cell can hold any mix of different items (coin + checkpoint + backgrounds...). Moving or pasting merges into what is already there. The Stack button turns this off.<br><b>Filters</b> (X cycles) choose which kinds (backgrounds, blocks, items) Select, Move and Erase touch.<br>Right-drag, Pan or the arrow keys move the view; the wheel zooms.<br>Alt+click picks the block under the cursor.<br>Select lets you move, copy and tweak things (movers, springs, orbs and fragile blocks show their settings).<br><b>Triggers:</b> give objects an ID in the Select panel, then Move / Follow / Spawn triggers act on that ID. (IDs only apply to the first background / block / item in a cell.)<br>Test (T) plays your level; Esc then Editor brings you back to the same spot.<br><button class=b onclick=hideTip()>GOT IT</button>';t.style.display='block'}
@@ -658,7 +671,7 @@ function drawEdit(){bg(E.th,E.cx*.3);const z=E.z,s=T*z,w=E.rows[0].length,h=E.ro
 function edBars(){const z=E.z,l=[];for(const k in E.props){const q=E.props[k];if(!q.bar)continue;const[x,y]=k.split(',').map(Number);for(const it of cellList(x,y))if(POTC[it.c])l.push({x:((x+((q.i|0)&1)*.5)*T+T/2-E.cx)*z,c:it.c})}drawBars(l,-E.cy*z,(E.rows.length*T-E.cy)*z,now,z)}
 function canPlace(c){const w=E.rows[0].length,h=E.rows.length;if(E.tool=='.')return c.x>=0&&c.y>=0&&c.x<w&&c.y<h;return !((c.x<0&&w-c.x+4>1500)||(c.x>=w&&c.x+4>1500)||(c.y<0&&h-c.y+2>60)||(c.y>=h&&c.y+2>60))}
 function testLv(){if(lvCount('S')!=1)return toast('Place exactly one Spawn first');if(lvCount('G')!=1)toast('Tip: add one Goal so the level can be finished');saveDraft(1);const rows=getRows();start({rows,th:E.th,props:cleanP(rows,E.props)},{test:1,vh:vhE()})}
-function saveDraft(q){if(!E)return;const a=lvls(),i=a.findIndex(l=>l.id==E.lid),rows=getRows(),rec={id:E.lid,name:E.name,rows,props:cleanP(rows,E.props),th:E.th,pubId:E.pubId,vh:E.vh,meta:E.meta||{},mainId:E.mainId,mainHint:E.mainHint,t:Date.now()};if(i<0)a.push(rec);else a[i]=rec;LS.set(LK(),a);if(!q)toast('Saved on this device')}
+function saveDraft(q){if(!E)return;const a=lvls(),i=a.findIndex(l=>l.id==E.lid),rows=getRows(),rec={id:E.lid,name:E.name,rows,props:cleanP(rows,E.props),th:E.th,pubId:E.pubId,vh:E.vh,meta:E.meta||{},mainId:E.mainId,mainHint:E.mainHint,t:Date.now()};if(i<0)a.push(rec);else a[i]={...rec,sh:a[i].sh};LS.set(LK(),a);cloudSoon();if(!q)toast('Saved on this device')}
 const autosave=()=>{if(E)saveDraft(1)};addEventListener('pagehide',()=>{if(E&&mode=='edit')saveDraft(1)});
 function thumb(){const c=document.createElement('canvas');c.width=256;c.height=128;const og=g,ow=W,oh=H;g=c.getContext('2d');W=256;H=128;bg(E.th,0);const r=E.rows,sc=Math.min(256/(r[0].length*T),128/(r.length*T));g.save();g.scale(sc,sc);[[1,{ha:1}],[2,{ha:1,nt:1}],[2,{ha:1,it:1,ht:1}]].forEach(([P,o])=>r.forEach((row,y)=>row.forEach((ch,x)=>{if(ch=='.')return;cellDraw(gE,x,y,x*T,y*T,T,0,P,o)})));g.restore();g=og;W=ow;H=oh;return c.toDataURL('image/jpeg',.6)}
 /* ---------- backend ---------- */
@@ -936,7 +949,7 @@ function panelHtml(){const r=selR(),cnt={};eachSel((x,y,c)=>{cnt[c]=(cnt[c]||0)+
  let h2=`<div class=ph2><div class=tt><b>${title}</b><small>${w} x ${h} tiles</small></div><button class=ib2 data-a=min>${E.pmin?'Show':'Hide'}</button><button class=ib2 data-a=close>Close</button></div><div class=pbody>`;
  if(!tot)return h2+`<div class=hint>Nothing here.</div><div class=pa2><button class="b g" data-a=paste>Paste</button><button class="b g" data-a=close>Done</button></div></div>`;
  if(cnt.T)h2+=secMove();if(cnt.P)h2+=secFollow();if(cnt.Q)h2+=secSpawn();
- if(cnt.E)h2+=sec('Enemy',fld('E','r','Detect radius',1,30,1,6,' blocks','It only chases you inside this distance.')+fld('E','s','Speed',.5,10,.5,3,' blocks/s','')+sw('Can fall','Off: stops at ledges',flagOn('E','ef',1),'data-k=en data-t=E data-f=ef')+sw('Use blocks','Springs, orbs and ladders',!flagOn('E','ei',0),'data-k=en data-t=E data-f=ei')+sw('Can jump','Jumps walls and gaps',flagOn('E','ej',1),'data-k=en data-t=E data-f=ej'));for(const k of['M','B','O','F'])if(cnt[k]){const S=SETS[k];h2+=sec(S.n,S.f.map(f=>fld(k,f[0],f[1],f[2],f[3],f[4],f[5],f[6])).join(''))}
+ if(cnt.E)h2+=sec('Enemy',fld('E','r','Detect radius',1,30,1,6,' blocks','It only chases you inside this distance.')+fld('E','s','Speed',.5,10,.5,3,' blocks/s','')+sw('Can fall','Off: stops at ledges',flagOn('E','ef',1),'data-k=en data-fl=ef')+sw('Use blocks','Springs, orbs and ladders',!flagOn('E','ei',0),'data-k=en data-fl=ei')+sw('Can jump','Jumps walls and gaps',flagOn('E','ej',1),'data-k=en data-fl=ej'));for(const k of['M','B','O','F'])if(cnt[k]){const S=SETS[k];h2+=sec(S.n,S.f.map(f=>fld(k,f[0],f[1],f[2],f[3],f[4],f[5],f[6])).join(''))}
  if(kinds.some(k=>POTC[k])){let on=0;eachSel((x,y,c,q)=>{if(POTC[c]&&E.props[q]?.bar)on=1});h2+=sec('Potion',sw('Barrier','Full-height line; crossing it applies the effect',on,'data-k=bar'))}
  h2+=secId()+secTransform();
  h2+=`<div class=pa2><button class="b g" data-a=dup>Duplicate</button><button class="b g" data-a=copy>Copy</button><button class="b g" data-a=paste>Paste</button><button class="b g danger" data-a=del>Delete</button></div></div>`;return h2}
@@ -965,7 +978,7 @@ function renderProps(){const P=$('#props');if(!E||!E.sel){P.classList.remove('on
   if(ds.q!=null){qEdit(+ds.q,t.value,+ds.w);return}
   if(t.type=='range'){renderProps();autosave();return}
   if(ds.f&&ds.t){snap();setProp(ds.t,ds.f,clampV(t.value,+ds.mn,+ds.mx,ds.int=='1'));renderProps();autosave();return}
-  if(ds.a=='tog'){if(ds.k=='bar')togBar();else if(ds.k=='tc')togTouch(ds.t);else if(ds.k=='lp')togLoop();else if(ds.k=='en')togFlag('E',ds.f,ds.f=='ei'?0:1)}});
+  if(ds.a=='tog'){if(ds.k=='bar')togBar();else if(ds.k=='tc')togTouch(ds.t);else if(ds.k=='lp')togLoop();else if(ds.k=='en')togFlag('E',ds.fl,ds.fl=='ei'?0:1)}});
  P.addEventListener('mouseover',e=>{const c=e.target.closest('[data-hl]');if(c){E.hl=+c.dataset.hl;E.hlu=1e9}});
  P.addEventListener('mouseout',e=>{if(e.target.closest('[data-hl]'))E.hl=0})}
 /* ---- editor overlays: id badges, links, highlight ---- */
